@@ -1,6 +1,6 @@
 {
   inputs = {
-    release.url = "github:NixOS/nixpkgs/nixos-26.05";
+    release.url = "github:NixOS/nixpkgs/nixos-26.11";
     unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
     # workmux: parallel development in tmux with git worktrees
