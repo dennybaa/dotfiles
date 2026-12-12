@@ -24,15 +24,11 @@ bash)
   ;;
 esac
 
-# fpath array: the assignment has to sit behind eval because this file is sh-sourced
-if [ -n "${ZSH_VERSION:-}" ]; then
-  eval 'fpath=("${HOME}/.nix-profile/share/zsh/site-functions" $fpath)'
-
-  # Load antidote after fpath is set
-  . ~/.shell/antidote
-fi
-
 source_on ~/.shell/functions bash zsh
+
+# Load antidote first: the completions renderer prepends its cache directory to
+# fpath, which has to precede the one oh-my-zsh adds.
+source_on ~/.shell/antidote zsh
 source_on ~/.shell/completions bash zsh
 
 # gpg needs a tty for pinentry-wukong
