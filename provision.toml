@@ -46,4 +46,4 @@ packages = [
 # package, exclude it from the inherited list; stow refuses two owners for one path.
 [stow.desktop]
 inherits = [{ stow = "minimal" }]
-packages = ["mise", "systemd", "autostart", "scripts", "agents", "ghostty", "mdfried", "podman", "pi"]
+packages = ["mise", "systemd", "autostart", "scripts", "agents", "ghostty", "mdfried", "podman", "pi", "xdg-desktop-portal"]

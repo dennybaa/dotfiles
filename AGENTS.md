@@ -152,13 +152,18 @@ for words. Name the file, task or flag you mean, and explain a flag where it fir
 Brevity comes from leaving facts out, never from leaving words out. Name a set exhaustively
 only where code enforces it; otherwise illustrate it with "such as".
 
-A comment carries only what the file cannot: why a choice was made, a limit, a workaround, a
-non-obvious ordering. One or two short lines. Never restate the line below it, announce what
-follows, or explain what the code or the schema already shows — if it only answers "what is
-this?", delete it. Re-read every comment you touch; when the code goes, its comment goes with
-it, and never carry a path, a version or a flag forward unchecked. A note kept for later is
-the one exemption and says so (`[flatpak]` in `provision.toml`); a block describing a table
-that no longer exists is dangling, not a note.
+A comment carries what the code cannot show: why a choice was made, a limit, a workaround, a
+non-obvious ordering. When a setting, function or file does not make its own purpose clear,
+a short opening comment may first give the reader the picture — what it does as a whole and
+why it landed there — so the reader does not have to compile the code mentally. Two or three
+lines are fine for that. What a comment must not do is narrate simple code line by line or
+restate what the expression below plainly does: simple code is cheaper to read than a
+comment about it, so such a line is deleted, not reworded. When a comment is needed, the why
+outranks the what; never announce what follows or describe a schema the reader already has.
+Re-read every comment you touch; when the code goes, its comment goes with it, and never
+carry a path, a version or a flag forward unchecked. A note kept for later is the one
+exemption and says so; a comment describing something that no longer exists is dangling,
+not a note.
 
 In files a person edits by hand (`provision.toml`, `conf.d/*.toml`, templates) the rule flips
 for section headers: one leading comment saying what the section does and the shape of the
