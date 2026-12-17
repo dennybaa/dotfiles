@@ -5,8 +5,8 @@
 # Install .deb packages straight from a URL (nothing apt knows about).
 # <package> = <url>; <package> is a free-form label, any word.
 [deb]
-happ = "https://github.com/Happ-proxy/happ-desktop/releases/download/4.5.4/Happ.linux.x64.deb"
-mailspring = "https://github.com/Foundry376/Mailspring/releases/download/1.26.2/mailspring-1.26.2-amd64.deb"
+happ = "https://github.com/Happ-proxy/happ-desktop/releases/download/4.8.17/Happ.linux.x64.deb"
+mailspring = "https://github.com/Foundry376/Mailspring/releases/download/2.0.2/mailspring-2.0.2-amd64.deb"
 
 # Install single-file .flatpak bundles that are not on Flathub. Not implemented:
 # `pkg:deb` ignores this table.
@@ -33,6 +33,7 @@ packages = [
   "pi",
   "agents",
   "gopass",
+  "ghtkn",
   "yazi",
   "lazygit",
   "herdr",
@@ -46,4 +47,15 @@ packages = [
 # package, exclude it from the inherited list; stow refuses two owners for one path.
 [stow.desktop]
 inherits = [{ stow = "minimal" }]
-packages = ["mise", "systemd", "autostart", "scripts", "agents", "ghostty", "mdfried", "podman", "pi", "xdg-desktop-portal"]
+packages = [
+  "mise",
+  "systemd",
+  "autostart",
+  "scripts",
+  "agents",
+  "ghostty",
+  "mdfried",
+  "podman",
+  "pi",
+  "xdg-desktop-portal"
+]

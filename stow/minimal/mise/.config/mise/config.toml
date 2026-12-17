@@ -8,7 +8,7 @@ MISE_ENV_CACHE = true
 [tools]
 fnox = "latest"
 qdns = "latest"
-"github:suzuki-shunsuke/ghtkn" = { version = "0.2.4" }
+"github:suzuki-shunsuke/ghtkn" = "latest"
 caddy = "latest"
 usage = "latest"
 worktrunk = "latest"

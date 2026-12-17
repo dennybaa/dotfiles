@@ -160,6 +160,8 @@ def main [--delete (-D), --show, ...targets: string] {
                 let extra = ($res.stdout | lines | where {|l| $l | str contains 'conflict' })
                 error make { msg: ($extra ++ [$res.stderr] ++ $owner | str join "\n") }
             }
+            # Reload the just-stowed config and install its [tools] before hooks run.
+            ^mise install
             ^mise run glob --prefix hooks:stow ...$hook_args
         }
     }

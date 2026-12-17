@@ -20,3 +20,8 @@ elif (($(echo "$ppmm > 6.0" | bc -l))); then
 fi
 
 gsettings set org.gnome.desktop.interface text-scaling-factor "$factor"
+# Qt apps in Flatpak ignore GNOME's text-scaling-factor; set Qt's font DPI for all user Flatpaks.
+if command -v flatpak >/dev/null; then
+  dpi=$(printf '%.0f' "$(echo "96 * $factor" | bc -l)")
+  flatpak override --user --env="QT_FONT_DPI=$dpi"
+fi
