@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# ght: hand a ghtkn GitHub App token to gh or an arbitrary command, making sure
+# the ghtkn agent is running, unlocked and able to serve a token first.
+# The token itself never passes through this script: ghtkn exec injects it
+# into the child's environment. Never call `ghtkn get` here or in tests.
+set -eo pipefail
+
+usage_exit=64
+auth_exit=111 # ghtkn's documented "no usable token or refresh token" code
+
+usage() {
+  cat >&2 <<'EOF'
+usage: ght login
+       ght status
+       ght revoke [<token|app>...] [--all]
+       ght -- <gh args...>
+       ght run [--] <cmd> [args...]
+EOF
+  exit "$usage_exit"
+}
+
+# Parse `ghtkn info` into one word: down/locked/unlocked/error. A missing or
+# unparseable agent report is an error, not "down": a healthy agent always
+# yields valid JSON with agent.running true/false (verified on 0.4.3).
+agent_state() {
+  local info state
+  if ! info=$(ghtkn info 2>/dev/null); then
+    printf 'error'
+    return 1
+  fi
+  if ! state=$(jq -r '
+		if .agent.running == true then
+			if .agent.locked == true then "locked"
+			elif .agent.locked == false then "unlocked"
+			else "error" end
+		elif .agent.running == false then "down"
+		else "error" end' <<<"$info" 2>/dev/null); then
+    printf 'error'
+    return 1
+  fi
+  printf '%s' "$state"
+  [[ $state != error ]]
+}
+
+# ghtkn does not upgrade the running agent, so a version mismatch means the
+# agent still runs the old binary and should be restarted by the user.
+warn_agent_version() {
+  local info ghtkn_version agent_version
+  info=$(ghtkn info 2>/dev/null) || return 0
+  ghtkn_version=$(jq -r '.version // empty' <<<"$info" 2>/dev/null) || return 0
+  agent_version=$(jq -r '.agent.version // empty' <<<"$info" 2>/dev/null) || return 0
+  if [[ -n $ghtkn_version && -n $agent_version && $agent_version != "$ghtkn_version" ]]; then
+    printf 'ght: warning: agent %s differs from ghtkn %s; run `ghtkn agent stop`, then ght again to restart it\n' \
+      "$agent_version" "$ghtkn_version" >&2
+  fi
+}
+
+# Start the agent under the stowed ghtkn-agent unit so it outlives this
+# terminal and restarts on failure. Starting needs the unit file, not an
+# enable: enable only ties the unit to login.
+start_agent() {
+  systemctl --user start ghtkn-agent.service || return 1
+  local deadline=$((SECONDS + 5)) state
+  while ((SECONDS < deadline)); do
+    if state=$(agent_state); then
+      if [[ $state != down ]]; then
+        return 0
+      fi
+    else
+      return 1
+    fi
+    sleep 0.1
+  done
+  printf 'ght: the ghtkn agent did not start within 5s\n' >&2
+  return 1
+}
+
+# Ask the current pinentry alternative for the passphrase over Assuan, so the
+# same prompt works whether it is a TUI or a GUI. No external cache options are
+# sent: pinentry prompts only and does not read or write the secret service.
+ask_passphrase() {
+  local desc=$1 reply line pass
+  reply=$(printf 'SETTITLE ghtkn agent\nSETDESC %s\nSETPROMPT Passphrase:\nGETPIN\nBYE\n' "$desc" |
+    /usr/bin/pinentry 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    if [[ $line == D\ * ]]; then
+      pass=${line#D }
+      # Decode Assuan percent escapes; decode %25 last so a literal %0A survives.
+      pass=${pass//%0A/$'\n'}
+      pass=${pass//%0D/$'\r'}
+      pass=${pass//%25/%}
+      printf '%s' "$pass"
+      return 0
+    fi
+  done <<<"$reply"
+  return 1
+}
+
+unlock_agent() {
+  local key passphrase confirm
+  if [[ ! -x /usr/bin/pinentry ]]; then
+    printf 'ght: /usr/bin/pinentry not found\n' >&2
+    return 1
+  fi
+  if ! command -v script >/dev/null 2>&1; then
+    printf 'ght: `script` (util-linux) is required to unlock the agent\n' >&2
+    return 1
+  fi
+  key=${GHTKN_AGENT_KEY:-${XDG_DATA_HOME:-$HOME/.local/share}/ghtkn/key}
+  # ghtkn only reads the passphrase from a terminal, so script supplies a pty;
+  # -E never keeps the passphrase out of the pty echo before ghtkn disables it.
+  # Refresh must be re-enabled on every unlock; plain unlock would drop the
+  # stored refresh tokens.
+  if [[ -e $key ]]; then
+    passphrase=$(ask_passphrase 'Enter the ghtkn agent passphrase') || {
+      printf 'ght: passphrase prompt failed or was cancelled\n' >&2
+      return 1
+    }
+    printf '%s\n' "$passphrase" |
+      script -q -E never -e -c 'ghtkn agent unlock --enable-refresh' /dev/null >&2 || {
+      unset passphrase
+      return 1
+    }
+  else
+    passphrase=$(ask_passphrase 'Enter a new ghtkn agent passphrase') || {
+      printf 'ght: passphrase prompt failed or was cancelled\n' >&2
+      return 1
+    }
+    confirm=$(ask_passphrase 'Confirm the ghtkn agent passphrase') || {
+      unset passphrase
+      printf 'ght: passphrase confirmation failed or was cancelled\n' >&2
+      return 1
+    }
+    if [[ $passphrase != "$confirm" ]]; then
+      unset passphrase confirm
+      printf 'ght: passphrases do not match\n' >&2
+      return 1
+    fi
+    unset confirm
+    printf '%s\n%s\n' "$passphrase" "$passphrase" |
+      script -q -E never -e -c 'ghtkn agent unlock --enable-refresh' /dev/null >&2 || {
+      unset passphrase
+      return 1
+    }
+  fi
+  unset passphrase
+}
+
+# Probe whether the agent can serve a token, without ever touching one:
+# `true` does not read GITHUB_TOKEN, so only ghtkn's own exit code matters.
+# stderr is kept for exit-3 diagnostics instead of discarded.
+probe_token() {
+  probe_err=$(ghtkn exec -- true 2>&1 >/dev/null) && probe_rc=0 || probe_rc=$?
+}
+
+# On tuios, open the device-flow URL through the configured link opener so it
+# lands in terminal-browser instead of the default browser.
+reauth_tuios() {
+  local line url='' rc=0
+  GHTKN_OPEN_BROWSER=false script -qfec 'ghtkn auth -p' /dev/null <<<'' 2>&1 |
+    while IFS= read -r line || [[ -n $line ]]; do
+      printf '%s\n' "$line" >&2
+      if [[ -z $url && $line =~ (https?://[^[:space:]]+) ]]; then
+        url=${BASH_REMATCH[1]}
+        tuios-open "$url" </dev/null >&2 || {
+          printf 'ght: failed to open the verification URL with tuios-open\n' >&2
+        }
+      fi
+    done || rc=$?
+  return "$rc"
+}
+
+# Device flow for the missing-token case. Runs behind a pty via script so
+# ghtkn sees a terminal; the piped newline skips its 10 s browser wait. Only
+# `ghtkn auth` may start a device flow, and only with the user at the terminal.
+reauth() {
+  if [[ ! -t 0 ]]; then
+    printf 'ght: token missing and stdin is not a terminal; run `ght login` in a terminal\n' >&2
+    return 1
+  fi
+  if ! command -v script >/dev/null 2>&1; then
+    printf 'ght: `script` (util-linux) is required to re-authenticate\n' >&2
+    return 1
+  fi
+  if [[ ${TUIOS_ENV:-} == 1 ]] && command -v tuios-open >/dev/null 2>&1; then
+    printf 'ght: GitHub authentication required: approve the device flow in terminal-browser; the one-time code is copied to the clipboard and shown below\n' >&2
+    reauth_tuios
+    return
+  fi
+  printf 'ght: GitHub authentication required: approve the device flow in your browser; the one-time code is copied to the clipboard and shown below\n' >&2
+  script -qec 'ghtkn auth -p' /dev/null >&2 <<<''
+}
+
+# Make the agent usable: start it when down, ask for the passphrase when
+# locked. Returns failure when the agent cannot be brought to the unlocked state.
+ensure_agent_ready() {
+  local state
+  if ! state=$(agent_state); then
+    printf 'ght: cannot read the ghtkn agent state\n' >&2
+    return 1
+  fi
+  warn_agent_version
+  if [[ $state == down ]]; then
+    start_agent || return 1
+    state=$(agent_state) || return 1
+  fi
+  if [[ $state == locked ]]; then
+    unlock_agent || return 1
+    state=$(agent_state) || return 1
+  fi
+  if [[ $state != unlocked ]]; then
+    printf 'ght: agent state is %s, expected unlocked\n' "$state" >&2
+    return 1
+  fi
+}
+
+# Make the agent usable and ensure a token can be served, running at most one
+# interactive login when auth is required.
+ensure_token() {
+  ensure_agent_ready || return 3
+  probe_token
+  if ((probe_rc == auth_exit)); then
+    reauth || return 3
+    probe_token
+  fi
+  if ((probe_rc != 0)); then
+    printf 'ght: no usable token; ghtkn said:\n%s\n' "$probe_err" >&2
+    return 3
+  fi
+}
+
+# Shared gate for both run forms: remediate token access, then hand the argv to
+# ghtkn exec.
+run_gate() {
+  ensure_token || return 3
+  exec ghtkn exec -- "$@"
+}
+
+# Log in interactively if needed; unlike auth, this may unlock the agent and
+# start the device flow.
+cmd_login() {
+  ensure_token || return 3
+  printf 'ok\n'
+}
+
+# Status only: never unlocks, never authenticates.
+# 0 ok, 1 unlock required, 2 auth required, 3 unexpected.
+cmd_status() {
+  local state
+  if ! state=$(agent_state); then
+    printf 'ght: cannot read the ghtkn agent state\n' >&2
+    return 3
+  fi
+  warn_agent_version
+  if [[ $state == down ]]; then
+    start_agent || return 3
+    state=$(agent_state) || return 3
+  fi
+  case $state in
+  locked)
+    printf 'agent unlock required\n'
+    return 1
+    ;;
+  unlocked)
+    probe_token
+    case $probe_rc in
+    0) printf 'ok\n' ;;
+    "$auth_exit")
+      printf 'auth required\n'
+      return 2
+      ;;
+    *)
+      printf 'ght: token probe failed; ghtkn said:\n%s\n' "$probe_err" >&2
+      return 3
+      ;;
+    esac
+    ;;
+  *)
+    printf 'ght: unexpected agent state: %s\n' "$state" >&2
+    return 3
+    ;;
+  esac
+}
+
+for cmd in ghtkn jq; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    printf 'ght: required command not found: %s\n' "$cmd" >&2
+    exit 3
+  fi
+done
+
+if (($# == 0)); then
+  usage
+fi
+case $1 in
+login)
+  shift
+  (($# == 0)) || usage
+  rc=0
+  cmd_login || rc=$?
+  exit "$rc"
+  ;;
+status)
+  shift
+  (($# == 0)) || usage
+  rc=0
+  cmd_status || rc=$?
+  exit "$rc"
+  ;;
+revoke)
+  shift
+  ensure_agent_ready || exit 3
+  exec ghtkn revoke "$@"
+  ;;
+--)
+  shift
+  (($# > 0)) || usage
+  run_gate gh "$@"
+  ;;
+run)
+  shift
+  if [[ ${1:-} == -- ]]; then
+    shift
+  fi
+  (($# > 0)) || usage
+  run_gate "$@"
+  ;;
+*)
+  usage
+  ;;
+esac
