@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#MISE description="Register update-alternatives entries"
+#MISE hide=true
+set -eo pipefail
+
+action=${hookAction:-create}
+
+# Alternative state: 0 = linked to global bin (ok), 1 = missing alternative, 2 = needs update
+mise_alternative_state() {
+  local name=$1 tool=$2 current
+  current=$(readlink "/etc/alternatives/$name" 2>/dev/null) || return 1
+  case "$current" in
+  "${HOME}"/.local/share/mise/installs/*/global/"${tool}") return 0 ;;
+  *) return 2 ;;
+  esac
+}
+
+# Register target on stow; on unstow remove whichever owned path is selected.
+update_mise_alternative() {
+  local link=$1 name=$2 tool=$3 priority=$4 state=0 current
+  local tool_bin=$(mise which $tool 2>/dev/null)
+  local target="${tool_bin%/*/*}/global/${tool}"
+
+  mise_alternative_state "$name" "$tool" || state=$?
+
+  case "$action:$state" in
+  create:0) ;;
+  create:*)
+    # handle only mise tools installed
+    [[ "$tool_bin" == "${HOME}"/.local/share/mise/installs/* ]] || return 0
+    if [ ! -x "$target" ]; then
+      echo "update-alternatives: $target is missing" >&2
+      exit 1
+    fi
+    # install mise alternative or reinstall if mise-owned but link is not global
+    current=$(readlink "/etc/alternatives/$name" 2>/dev/null || true)
+    if [[ "$current" == "${HOME}"/.local/share/mise/installs/* ]]; then
+      sudo update-alternatives --remove "$name" "$current"
+    fi
+    sudo update-alternatives --install "$link" "$name" "$target" "$priority"
+    ;;
+  delete:0)
+    sudo update-alternatives --remove "$name" "$(readlink "/etc/alternatives/$name")"
+    ;;
+  delete:1 | delete:2) ;;
+  *)
+    echo "update-alternatives: unknown hookAction: $action" >&2
+    exit 2
+    ;;
+  esac
+}
+
+## ----- Install alternatives
+update_mise_alternative /usr/bin/pinentry pinentry pinentry-wukong 100

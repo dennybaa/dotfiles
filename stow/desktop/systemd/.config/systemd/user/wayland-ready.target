@@ -1,6 +1,6 @@
 [Unit]
 Description=Wayland environment is available
-After=graphical-session.target
+Before=graphical-session.target
 PartOf=graphical-session.target
 
 [Install]

@@ -62,6 +62,8 @@ run = [
   "mise bootstrap packages apply ${usage_upgrade:+--update}",
   '[ -z "$usage_upgrade" ] || mise bootstrap packages upgrade',
   "mise run pkg:deb",
+  # after the packages: [bootstrap.files] cannot create a missing parent directory
+  "mise bootstrap files apply",
   "skiletto sync -g",
   # 'mise run --raw setup:systemd-linger',
 ]

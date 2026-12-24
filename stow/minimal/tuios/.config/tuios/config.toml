@@ -150,9 +150,11 @@ zoom_size = 100
 # terminal with kitty graphics, so minimal hosts get no link opener.
 link_opener = "tuios-open"
 scroll_column_width = 88
+calm = false
 
 [appearance.sidebar]
 width = 28
+enabled = false
 
 [appearance.scrollbar]
 style = "track"

@@ -21,7 +21,6 @@ def main [] {
     # Keys are free-form labels; the package name always comes from the .deb itself,
     # so dpkg/apt state is checked against what the file really installs.
     for entry in ($debs | items {|tag, url| { tag: $tag, url: $url } }) {
-        # Hash the URL into the cache name
         let deb = ($cache | path join $"($entry.url | hash sha256 | str substring 0..8)-($entry.url | path basename)")
         if not ($deb | path exists) {
             print $"($entry.tag): downloading ($entry.url)"
@@ -46,9 +45,11 @@ def main [] {
         if ($pkg | str contains ' ') or ($ver | str contains ' ') {
             error make { msg: $"($entry.tag): unparsable control fields '($pkg)' / '($ver)'" }
         }
-        let have = (do { ^dpkg-query -W -f '${Version}' $pkg } | complete)
-        # Up to date: nothing to do, count it for the summary.
-        if ($have.exit_code == 0 and ($have.stdout | str trim) == $ver) {
+        let have = (do { ^dpkg-query -W -f '${db:Status-Status}|${Version}' $pkg } | complete)
+        # A removed package (rc) still answers with its version, so the state must
+        # match too, otherwise `apt remove` would keep it out forever.
+        let fields = (if $have.exit_code == 0 { $have.stdout | str trim | split row '|' } else { [] })
+        if ($fields | length) == 2 and $fields.0 == 'installed' and $fields.1 == $ver {
             $same += 1
         } else {
             $todo = ($todo | append $deb)

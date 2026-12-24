@@ -1,0 +1,6 @@
+[Unit]
+Description=ghtkn agent
+
+[Service]
+ExecStart=%h/.local/share/mise/installs/github-suzuki-shunsuke-ghtkn/global/ghtkn agent start
+Restart=on-failure

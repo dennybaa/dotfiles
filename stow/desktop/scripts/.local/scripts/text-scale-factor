@@ -2,10 +2,10 @@
 
 # Get primary (or 0:) display y pixel density pixels per mm
 primary_ypixel_mm() {
-  line=$(xrandr  --listmonitors | grep '+\*')
+  line=$(xrandr --listmonitors | grep '+\*')
   if [ -z "$line" ]; then
     # use display number 0
-    line=$(xrandr  --listmonitors | grep '0: ')
+    line=$(xrandr --listmonitors | grep '0: ')
   fi
   echo "$line" | sed -E 's/.*x([0-9]+\/[0-9]+).*/\1/' | bc -l
 }
@@ -13,10 +13,15 @@ primary_ypixel_mm() {
 ppmm=$(primary_ypixel_mm)
 factor=1
 
-if (( $(echo "$ppmm > 4.0 && $ppmm < 6.0" | bc -l) )); then
+if (($(echo "$ppmm > 4.0 && $ppmm < 6.0" | bc -l))); then
   factor=1.17
-elif (( $(echo "$ppmm > 6.0" | bc -l) )); then
+elif (($(echo "$ppmm > 6.0" | bc -l))); then
   factor=1.25
 fi
 
 gsettings set org.gnome.desktop.interface text-scaling-factor "$factor"
+# Qt apps in Flatpak ignore GNOME's text-scaling-factor; set Qt's font DPI for all user Flatpaks.
+if command -v flatpak >/dev/null; then
+  dpi=$(printf '%.0f' "$(echo "96 * $factor" | bc -l)")
+  flatpak override --user --env="QT_FONT_DPI=$dpi"
+fi

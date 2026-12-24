@@ -1,7 +1,86 @@
-#!/bin/sh
+#!/usr/bin/bash
 # vim: set filetype=bash:
-# Extra shell completions for zsh and bash — only for tools whose completions
-# neither nix nor a newer mise (packslip) install ships. Written to disk, not eval'd.
+# Static completions, rendered from the rules in completions.conf into a cache directory
+# of our own — the one belonging to the shell that sources this file.
 
-gen_completion "gopass completion $_shell" "$_shell"
-gen_completion "tuios completion $_shell" "$_shell"
+# Note: nothing else writes into the dotfiles cache directory.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  # Ours first, then the completions the nix profile ships: zsh takes the first
+  # file it finds for a name, and compinit runs at the first prompt, after this.
+  eval 'fpath=("${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/zsh/completions" "${HOME}/.nix-profile/share/zsh/site-functions" $fpath)'
+else
+  export BASH_COMPLETION_USER_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/bash:$HOME/.nix-profile/share/bash-completion"
+fi
+
+# The rules come from ~/.shell/completions.conf, one command per line; eval is
+# what turns $_shell in a line into this shell's name, exactly as written there.
+_gc_rules() {
+  while read -r _gc_cmd; do
+    case $_gc_cmd in '' | '#'*) continue ;; esac
+    _gc_rule "${_gc_cmd%% *}" "$_gc_cmd"
+  done <"$HOME/.shell/completions.conf"
+}
+
+# Render one rule into the directory of the pass in progress, appending the file
+# name to _gc_keep for the caller.
+_gc_rule() {
+  _gc_tool=$1 _gc_cmd=$2
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    _gc_bin=$(whence -p "$_gc_tool" 2>/dev/null) || _gc_bin=
+  else
+    _gc_bin=$(type -P "$_gc_tool" 2>/dev/null) || _gc_bin=
+  fi
+  [ -n "$_gc_bin" ] || return 0
+  # Kept only once the tool resolves: a file of a tool that is gone gets pruned.
+  _gc_keep="$_gc_keep$_gc_pre$_gc_tool "
+  mkdir -p "$_gc_dir" || return 0
+  _gc_tmp=$_gc_dir/.tmp.$$
+  eval "$_gc_cmd" >"$_gc_tmp" 2>/dev/null
+  # A tool can exit 0 and print nothing or an error, and the file is sourced on
+  # every TAB; the previous file stays when the new output is not a completion.
+  _gc_ok= _gc_line=
+  case $_gc_shell in
+  zsh)
+    IFS= read -r _gc_line <"$_gc_tmp" 2>/dev/null
+    case $_gc_line in '#compdef'*) _gc_ok=1 ;; esac
+    ;;
+  bash) grep -q '^[[:space:]]*complete ' "$_gc_tmp" && _gc_ok=1 ;;
+  esac
+  # Replaced only when the bytes differ, so freshness needs no record of what the
+  # last pass produced.
+  if [ -n "$_gc_ok" ] && ! cmp -s "$_gc_tmp" "$_gc_dir/$_gc_pre$_gc_tool"; then
+    mv -f "$_gc_tmp" "$_gc_dir/$_gc_pre$_gc_tool"
+  else
+    rm -f "$_gc_tmp"
+  fi
+}
+
+# Render every rule for the shell this file was sourced by: the tools are cheap
+# and this runs behind the prompt, so every rule is rendered every time and the
+# file is only replaced when its bytes changed. Files no rule names are removed.
+gen_completions() (
+  root=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles
+  # zsh aborts on an unmatched glob, where the prune wants the pattern's own name
+  if [ -n "${ZSH_VERSION:-}" ]; then setopt local_options nonomatch; fi
+
+  case $_shell in
+  zsh) _gc_shell=zsh _gc_dir=$root/zsh/completions _gc_pre=_ ;;
+  *) _gc_shell=bash _gc_dir=$root/bash/completions _gc_pre= ;;
+  esac
+
+  # An unreadable config must not read as "no rules": that would prune every file.
+  [ -r "$HOME/.shell/completions.conf" ] || return 0
+
+  _gc_keep=' '
+  _gc_rules
+
+  for _gc_f in "$_gc_dir"/*; do
+    [ -e "$_gc_f" ] || continue
+    _gc_name=${_gc_f##*/}
+    case $_gc_keep in *" $_gc_name "*) continue ;; esac
+    rm -f "$_gc_f"
+  done
+)
+
+(gen_completions &)
+unset -f gen_completions _gc_rules _gc_rule

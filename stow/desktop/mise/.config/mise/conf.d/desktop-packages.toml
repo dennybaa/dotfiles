@@ -23,3 +23,14 @@ fingerprint = "74A5E9C458E1A431F1DA57A71657198823E52A61"
 "apt:libsecret-1-0" = "latest"
 "apt:syncthing" = "latest"
 "apt:zerotier-one" = "latest"
+"apt:keyd" = "latest"
+
+# Files installed at absolute paths outside $HOME, one table per target path with
+# source, owner, group and mode.
+[bootstrap.files."/etc/keyd/default.conf"]
+# The capslock/vim-mode example the package already ships, rather than a copy in
+# this repo: it is the same file, and stow cannot reach /etc.
+source = "/usr/share/doc/keyd/examples/capslock-escape-with-vim-mode.conf"
+owner = "root"
+group = "root"
+mode = "0644"

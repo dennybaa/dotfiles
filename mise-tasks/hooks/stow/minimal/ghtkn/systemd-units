@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+#MISE hide=true
+
+# Skip daemon-reload on delete
+[ "${hookAction:-create}" = create ] || exit 0
+systemctl --user daemon-reload 2>/dev/null || :

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/suzuki-shunsuke/ghtkn/main/json-schema/ghtkn.json
+backend:
+  type: agent
+
+apps:
+  - name: personal/default
+    client_id: Iv23liwOvr9M5jmBK2MN
